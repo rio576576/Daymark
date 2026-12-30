@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="obsidian_black">#FF000000</color>
+    <color name="espresso_surface">#FF12100E</color>
+    <color name="warm_sand">#FFD4A373</color>
+    <color name="moss_sage">#FF8FA888</color>
+    <color name="muted_terracotta">#FFC98A4B</color>
+    <color name="brick_clay">#FFC76759</color>
+    <color name="bone_white">#FFEDE8E1</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="database" path="rollcall_attendance.db" />
+    <include domain="database" path="rollcall_attendance.db-wal" />
+    <include domain="database" path="rollcall_attendance.db-shm" />
+    <include domain="file" path="datastore/rollcall_sync_prefs.preferences_pb" />
+</full-backup-content>

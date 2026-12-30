@@ -1,0 +1,6 @@
+{
+  "name": "Daymark",
+  "description": "Offline-first attendance tracker with automatic Google Drive sync and a warm matte black theme.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
