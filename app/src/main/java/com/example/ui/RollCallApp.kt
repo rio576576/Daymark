@@ -1,8 +1,10 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
@@ -42,18 +44,22 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.TaskAlt
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -65,6 +71,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,11 +100,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.R
+import com.example.data.model.NoteAttachmentType
+import com.example.data.repository.PendingAttachmentInput
 import com.example.ui.components.MorningCheckInPopup
 import com.example.ui.components.PhotoSourceSheet
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.CalendarEventsScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SubjectsScreen
 import com.example.ui.screens.SyncScreen
@@ -116,6 +126,7 @@ import kotlinx.coroutines.launch
 
 const val ROUTE_DASHBOARD = "dashboard"
 const val ROUTE_TASKS = "tasks"
+const val ROUTE_NOTES = "notes"
 const val ROUTE_CALENDAR = "calendar"
 const val ROUTE_SUBJECTS = "subjects"
 const val ROUTE_SYNC = "sync"
@@ -132,6 +143,7 @@ private data class StudentNavItem(
 private val BottomNavDestinations = listOf(
     StudentNavItem(ROUTE_DASHBOARD, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
     StudentNavItem(ROUTE_TASKS, R.string.nav_tasks, Icons.Rounded.TaskAlt, Icons.Outlined.TaskAlt, "nav_tasks"),
+    StudentNavItem(ROUTE_NOTES, R.string.nav_notes, Icons.Rounded.AutoStories, Icons.Outlined.AutoStories, "nav_notes"),
     StudentNavItem(ROUTE_CALENDAR, R.string.nav_calendar, Icons.Rounded.CalendarMonth, Icons.Outlined.CalendarMonth, "nav_calendar"),
     StudentNavItem(ROUTE_SUBJECTS, R.string.nav_subjects, Icons.Rounded.Book, Icons.Outlined.Book, "nav_subjects"),
     StudentNavItem(ROUTE_ACCOUNT, R.string.nav_account, Icons.Rounded.Person, Icons.Outlined.Person, "nav_account")
@@ -147,10 +159,13 @@ fun RollCallApp(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // Shared photo upload state (zero-permission Photo Picker + on-demand Camera permission)
+    // Shared photo & PDF upload state (zero-permission Photo Picker / SAF + on-demand Camera permission)
     var showPhotoSourceSheet by remember { mutableStateOf(false) }
+    var showCameraPermissionDialog by remember { mutableStateOf(false) }
     var photoCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var isImportingNoteMedia by remember { mutableStateOf(false) }
+    var pendingNoteAttachments by remember { mutableStateOf<List<PendingAttachmentInput>>(emptyList()) }
 
     val galleryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -168,12 +183,71 @@ fun RollCallApp(
         }
     }
 
+    val multiPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                isImportingNoteMedia = true
+                val paths = viewModel.persistPickedPhotos(uris)
+                if (paths.isNotEmpty()) {
+                    pendingNoteAttachments = pendingNoteAttachments + paths.map { path ->
+                        PendingAttachmentInput(
+                            type = NoteAttachmentType.IMAGE,
+                            filePath = path
+                        )
+                    }
+                } else {
+                    snackbarHostState.showSnackbar("Could not import selected photos.")
+                }
+                isImportingNoteMedia = false
+            }
+        }
+    }
+
+    val multiPdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                isImportingNoteMedia = true
+                val added = mutableListOf<PendingAttachmentInput>()
+                var failedMessage: String? = null
+                uris.forEach { uri ->
+                    viewModel.persistPickedPdf(uri)
+                        .onSuccess { info ->
+                            added.add(
+                                PendingAttachmentInput(
+                                    type = NoteAttachmentType.PDF,
+                                    filePath = info.filePath,
+                                    displayName = info.displayName,
+                                    sizeBytes = info.sizeBytes,
+                                    pageCount = info.pageCount
+                                )
+                            )
+                        }
+                        .onFailure { err ->
+                            failedMessage = err.localizedMessage ?: "Could not attach selected PDF."
+                        }
+                }
+                if (added.isNotEmpty()) {
+                    pendingNoteAttachments = pendingNoteAttachments + added
+                }
+                if (failedMessage != null) {
+                    snackbarHostState.showSnackbar(failedMessage.orEmpty())
+                }
+                isImportingNoteMedia = false
+            }
+        }
+    }
+
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
         val uri = pendingCameraUri
         if (success && uri != null) {
             scope.launch {
+                isImportingNoteMedia = true
                 val savedPath = viewModel.persistPickedPhoto(uri)
                 if (savedPath != null) {
                     photoCallback?.invoke(savedPath)
@@ -181,7 +255,10 @@ fun RollCallApp(
                     snackbarHostState.showSnackbar("Could not save captured photo.")
                 }
                 photoCallback = null
+                isImportingNoteMedia = false
             }
+        } else {
+            photoCallback = null
         }
         pendingCameraUri = null
     }
@@ -194,12 +271,12 @@ fun RollCallApp(
             pendingCameraUri = uri
             runCatching { takePictureLauncher.launch(uri) }
                 .onFailure {
+                    photoCallback = null
                     scope.launch { snackbarHostState.showSnackbar("Camera unavailable on this device.") }
                 }
         } else {
-            scope.launch {
-                snackbarHostState.showSnackbar("Camera permission denied. You can still pick from gallery.")
-            }
+            photoCallback = null
+            showCameraPermissionDialog = true
         }
     }
 
@@ -211,6 +288,7 @@ fun RollCallApp(
             pendingCameraUri = uri
             runCatching { takePictureLauncher.launch(uri) }
                 .onFailure {
+                    photoCallback = null
                     scope.launch { snackbarHostState.showSnackbar("Camera unavailable on this device.") }
                 }
         } else {
@@ -429,6 +507,36 @@ fun RollCallApp(
                                         )
                                     }
 
+                                    composable(ROUTE_NOTES) {
+                                        NotesScreen(
+                                            state = state,
+                                            isImportingMedia = isImportingNoteMedia,
+                                            pendingNoteAttachments = pendingNoteAttachments,
+                                            onConsumePendingAttachments = { pendingNoteAttachments = emptyList() },
+                                            onPickPhotosFromGallery = {
+                                                multiPhotoPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            },
+                                            onTakePhotoWithCamera = {
+                                                photoCallback = { path ->
+                                                    pendingNoteAttachments = pendingNoteAttachments + PendingAttachmentInput(
+                                                        type = NoteAttachmentType.IMAGE,
+                                                        filePath = path
+                                                    )
+                                                }
+                                                launchCameraFlow()
+                                            },
+                                            onPickPdfs = {
+                                                multiPdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                            },
+                                            onSaveNote = viewModel::saveNote,
+                                            onDeleteNote = viewModel::deleteNote,
+                                            onDeleteAttachment = viewModel::deleteNoteAttachment,
+                                            onShowMessage = viewModel::showMessage
+                                        )
+                                    }
+
                                     composable(ROUTE_CALENDAR) {
                                         CalendarEventsScreen(
                                             state = state,
@@ -542,6 +650,40 @@ fun RollCallApp(
                     )
                 },
                 onTakePhotoWithCamera = { launchCameraFlow() }
+            )
+        }
+
+        if (showCameraPermissionDialog) {
+            AlertDialog(
+                onDismissRequest = { showCameraPermissionDialog = false },
+                containerColor = EspressoLow,
+                title = { Text("Camera permission needed", color = BoneWhite) },
+                text = {
+                    Text(
+                        "Enable Camera access in Settings to snap textbook pages directly. You can still attach photos from your gallery or upload PDFs without it.",
+                        color = StoneMuted
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showCameraPermissionDialog = false
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Text("Open Settings")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCameraPermissionDialog = false }) {
+                        Text("Not now", color = StoneMuted)
+                    }
+                }
             )
         }
     }

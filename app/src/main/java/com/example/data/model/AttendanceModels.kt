@@ -52,6 +52,26 @@ enum class TaskPriority(val code: String, val label: String, val sortOrder: Int)
     }
 }
 
+enum class NoteCategory(val code: String, val label: String) {
+    TEXTBOOK("TEXTBOOK", "Textbook"),
+    ASSIGNMENT("ASSIGNMENT", "Assignment");
+
+    companion object {
+        fun fromCode(code: String?): NoteCategory =
+            entries.firstOrNull { it.code == code } ?: TEXTBOOK
+    }
+}
+
+enum class NoteAttachmentType(val code: String) {
+    IMAGE("IMAGE"),
+    PDF("PDF");
+
+    companion object {
+        fun fromCode(code: String?): NoteAttachmentType =
+            entries.firstOrNull { it.code == code } ?: IMAGE
+    }
+}
+
 enum class SyncState(val code: String) {
     PENDING("PENDING"),
     SYNCED("SYNCED"),
@@ -336,8 +356,20 @@ data class StudentIdRegistryPayload(
 )
 
 @JsonClass(generateAdapter = true)
+data class DriveStudyNoteDto(
+    val id: String,
+    val title: String,
+    val body: String,
+    val category: String,
+    val subjectName: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val isDeleted: Boolean
+)
+
+@JsonClass(generateAdapter = true)
 data class AttendanceBackupPayload(
-    val schemaVersion: Int = 4,
+    val schemaVersion: Int = 5,
     val exportedAt: Long = System.currentTimeMillis(),
     val deviceLabel: String = "Android",
     val institutionName: String = "",
@@ -349,5 +381,6 @@ data class AttendanceBackupPayload(
     val events: List<DriveEventDto> = emptyList(),
     val tasks: List<DriveTaskDto> = emptyList(),
     val issuedIds: List<DriveStudentIdDto> = emptyList(),
-    val profileSnapshot: DriveProfileSnapshotDto? = null
+    val profileSnapshot: DriveProfileSnapshotDto? = null,
+    val notes: List<DriveStudyNoteDto> = emptyList()
 )

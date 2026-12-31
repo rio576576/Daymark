@@ -4,6 +4,7 @@
     <!-- Navigation -->
     <string name="nav_home">Home</string>
     <string name="nav_tasks">Tasks</string>
+    <string name="nav_notes">Notes</string>
     <string name="nav_calendar">Calendar</string>
     <string name="nav_subjects">Subjects</string>
     <string name="nav_sync">Sync</string>
@@ -44,4 +45,8 @@
     <string name="cd_edit">Edit</string>
     <string name="cd_note">Attendance note</string>
     <string name="cd_export_csv">Export CSV</string>
+    <string name="cd_add_note">Add study note</string>
+    <string name="cd_upload_pdf">Upload PDF</string>
+    <string name="cd_open_pdf_external">Open PDF externally</string>
+    <string name="cd_close_viewer">Close viewer</string>
 </resources>

@@ -15,9 +15,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CalendarEventEntity::class,
         TaskEntity::class,
         StudentIdEntity::class,
-        SyncLogEntity::class
+        SyncLogEntity::class,
+        StudyNoteEntity::class,
+        NoteAttachmentEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -76,6 +78,47 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `study_notes` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        `subjectName` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `isDeleted` INTEGER NOT NULL,
+                        `syncState` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_study_notes_category` ON `study_notes` (`category`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_study_notes_updatedAt` ON `study_notes` (`updatedAt`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `note_attachments` (
+                        `id` TEXT NOT NULL,
+                        `noteId` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `filePath` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `sizeBytes` INTEGER NOT NULL,
+                        `pageCount` INTEGER NOT NULL,
+                        `orderIndex` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`noteId`) REFERENCES `study_notes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_attachments_noteId` ON `note_attachments` (`noteId`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -83,7 +126,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rollcall_attendance.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

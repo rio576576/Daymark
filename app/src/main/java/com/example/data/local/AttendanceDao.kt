@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -179,6 +180,50 @@ interface AttendanceDao {
 
     @Query("SELECT COUNT(*) FROM student_ids WHERE syncState = 'PENDING' OR syncState = 'FAILED'")
     suspend fun getPendingStudentIdCount(): Int
+
+    // Study notes & attachments (photos + PDFs)
+    @Transaction
+    @Query("SELECT * FROM study_notes WHERE isDeleted = 0 ORDER BY updatedAt DESC")
+    fun observeActiveNotesWithAttachments(): Flow<List<StudyNoteWithAttachments>>
+
+    @Query("SELECT * FROM study_notes")
+    suspend fun getAllNotesIncludingDeleted(): List<StudyNoteEntity>
+
+    @Query("SELECT * FROM study_notes WHERE id = :id LIMIT 1")
+    suspend fun getNoteById(id: String): StudyNoteEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNote(entity: StudyNoteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNotes(entities: List<StudyNoteEntity>)
+
+    @Query("UPDATE study_notes SET isDeleted = 1, updatedAt = :updatedAt, syncState = 'PENDING' WHERE id = :id")
+    suspend fun softDeleteNote(id: String, updatedAt: Long)
+
+    @Query("UPDATE study_notes SET syncState = :state")
+    suspend fun updateAllNotesSyncState(state: String)
+
+    @Query("SELECT COUNT(*) FROM study_notes WHERE syncState = 'PENDING' OR syncState = 'FAILED'")
+    fun observePendingNoteCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM study_notes WHERE syncState = 'PENDING' OR syncState = 'FAILED'")
+    suspend fun getPendingNoteCount(): Int
+
+    @Query("SELECT * FROM note_attachments WHERE noteId = :noteId ORDER BY orderIndex ASC, createdAt ASC")
+    suspend fun getAttachmentsForNote(noteId: String): List<NoteAttachmentEntity>
+
+    @Query("SELECT * FROM note_attachments WHERE id = :id LIMIT 1")
+    suspend fun getAttachmentById(id: String): NoteAttachmentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttachments(entities: List<NoteAttachmentEntity>)
+
+    @Query("DELETE FROM note_attachments WHERE id = :id")
+    suspend fun deleteAttachmentById(id: String)
+
+    @Query("DELETE FROM note_attachments WHERE noteId = :noteId")
+    suspend fun deleteAttachmentsForNote(noteId: String)
 
     // Sync logs
     @Query("SELECT * FROM sync_logs ORDER BY timestamp DESC LIMIT 50")

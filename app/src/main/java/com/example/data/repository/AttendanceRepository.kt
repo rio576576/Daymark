@@ -4,7 +4,10 @@ import android.os.Build
 import com.example.data.local.AttendanceDao
 import com.example.data.local.CalendarEventEntity
 import com.example.data.local.DayAttendanceEntity
+import com.example.data.local.NoteAttachmentEntity
 import com.example.data.local.StudentIdEntity
+import com.example.data.local.StudyNoteEntity
+import com.example.data.local.StudyNoteWithAttachments
 import com.example.data.local.SubjectAttendanceEntity
 import com.example.data.local.SubjectEntity
 import com.example.data.local.SyncLogEntity
@@ -15,10 +18,13 @@ import com.example.data.model.DriveDayLogDto
 import com.example.data.model.DriveEventDto
 import com.example.data.model.DriveProfileSnapshotDto
 import com.example.data.model.DriveStudentIdDto
+import com.example.data.model.DriveStudyNoteDto
 import com.example.data.model.DriveSubjectDto
 import com.example.data.model.DriveSubjectLogDto
 import com.example.data.model.DriveTaskDto
 import com.example.data.model.EventCategory
+import com.example.data.model.NoteAttachmentType
+import com.example.data.model.NoteCategory
 import com.example.data.model.StudentIdRegistryPayload
 import com.example.data.model.StudentProfile
 import com.example.data.model.SubjectAttendanceStatus
@@ -33,15 +39,26 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import java.util.UUID
 
+data class PendingAttachmentInput(
+    val id: String = UUID.randomUUID().toString(),
+    val type: NoteAttachmentType,
+    val filePath: String,
+    val displayName: String = "",
+    val sizeBytes: Long = 0L,
+    val pageCount: Int = 0
+)
+
 data class MergeResult(
     val subjectsMerged: Int,
     val dayLogsMerged: Int,
     val subjectLogsMerged: Int,
     val eventsMerged: Int,
     val tasksMerged: Int = 0,
-    val idsMerged: Int = 0
+    val idsMerged: Int = 0,
+    val notesMerged: Int = 0
 ) {
-    val totalChanged: Int get() = subjectsMerged + dayLogsMerged + subjectLogsMerged + eventsMerged + tasksMerged + idsMerged
+    val totalChanged: Int
+        get() = subjectsMerged + dayLogsMerged + subjectLogsMerged + eventsMerged + tasksMerged + idsMerged + notesMerged
 }
 
 class AttendanceRepository(private val dao: AttendanceDao) {
@@ -51,6 +68,7 @@ class AttendanceRepository(private val dao: AttendanceDao) {
     val allSubjectAttendance: Flow<List<SubjectAttendanceEntity>> = dao.observeAllSubjectAttendance()
     val activeEvents: Flow<List<CalendarEventEntity>> = dao.observeActiveEvents()
     val activeTasks: Flow<List<TaskEntity>> = dao.observeActiveTasks()
+    val activeNotes: Flow<List<StudyNoteWithAttachments>> = dao.observeActiveNotesWithAttachments()
     val issuedStudentIds: Flow<List<StudentIdEntity>> = dao.observeAllStudentIds()
     val syncLogs: Flow<List<SyncLogEntity>> = dao.observeSyncLogs()
 
@@ -62,8 +80,11 @@ class AttendanceRepository(private val dao: AttendanceDao) {
         ) { s, d, sl -> s + d + sl },
         dao.observePendingEventCount(),
         dao.observePendingTaskCount(),
-        dao.observePendingStudentIdCount()
-    ) { core, e, t, ids -> core + e + t + ids }
+        combine(
+            dao.observePendingStudentIdCount(),
+            dao.observePendingNoteCount()
+        ) { ids, n -> ids + n }
+    ) { core, e, t, extras -> core + e + t + extras }
 
     suspend fun getPendingTotal(): Int =
         dao.getPendingSubjectCount() +
@@ -71,7 +92,8 @@ class AttendanceRepository(private val dao: AttendanceDao) {
             dao.getPendingSubjectLogCount() +
             dao.getPendingEventCount() +
             dao.getPendingTaskCount() +
-            dao.getPendingStudentIdCount()
+            dao.getPendingStudentIdCount() +
+            dao.getPendingNoteCount()
 
     suspend fun markDayAttendance(date: String, status: DayAttendanceStatus, note: String? = null) {
         val existing = dao.getDayAttendanceByDate(date)
@@ -229,6 +251,79 @@ class AttendanceRepository(private val dao: AttendanceDao) {
         dao.softDeleteCompletedTasks(System.currentTimeMillis())
     }
 
+    suspend fun saveNote(
+        existingId: String? = null,
+        title: String,
+        body: String,
+        category: NoteCategory,
+        subjectName: String,
+        attachments: List<PendingAttachmentInput>
+    ): String {
+        val now = System.currentTimeMillis()
+        val existing = existingId?.let { dao.getNoteById(it) }
+        val id = existingId ?: UUID.randomUUID().toString()
+        val fallbackTitle = when {
+            title.isNotBlank() -> title.trim()
+            attachments.any { it.type == NoteAttachmentType.PDF } ->
+                attachments.first { it.type == NoteAttachmentType.PDF }.displayName.removeSuffix(".pdf")
+            else -> "${category.label} Note"
+        }
+        dao.upsertNote(
+            StudyNoteEntity(
+                id = id,
+                title = fallbackTitle,
+                body = body.trim(),
+                category = category.code,
+                subjectName = subjectName.trim(),
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now,
+                isDeleted = false,
+                syncState = SyncState.PENDING.code
+            )
+        )
+
+        val previous = dao.getAttachmentsForNote(id)
+        val keepPaths = attachments.map { it.filePath }.toSet()
+        previous.filter { it.filePath !in keepPaths }.forEach { removed ->
+            PhotoStorageHelper.deleteLocalPhoto(removed.filePath)
+        }
+        dao.deleteAttachmentsForNote(id)
+        if (attachments.isNotEmpty()) {
+            val entities = attachments.mapIndexed { index, item ->
+                NoteAttachmentEntity(
+                    id = item.id,
+                    noteId = id,
+                    type = item.type.code,
+                    filePath = item.filePath,
+                    displayName = item.displayName,
+                    sizeBytes = item.sizeBytes,
+                    pageCount = item.pageCount,
+                    orderIndex = index,
+                    createdAt = now + index
+                )
+            }
+            dao.insertAttachments(entities)
+        }
+        return id
+    }
+
+    suspend fun deleteNoteAttachment(attachmentId: String) {
+        val existing = dao.getAttachmentById(attachmentId) ?: return
+        PhotoStorageHelper.deleteLocalPhoto(existing.filePath)
+        dao.deleteAttachmentById(attachmentId)
+        val parent = dao.getNoteById(existing.noteId)
+        if (parent != null) {
+            dao.upsertNote(parent.copy(updatedAt = System.currentTimeMillis(), syncState = SyncState.PENDING.code))
+        }
+    }
+
+    suspend fun deleteNote(id: String) {
+        val attachments = dao.getAttachmentsForNote(id)
+        attachments.forEach { PhotoStorageHelper.deleteLocalPhoto(it.filePath) }
+        dao.deleteAttachmentsForNote(id)
+        dao.softDeleteNote(id, System.currentTimeMillis())
+    }
+
     suspend fun recordIssuedStudentId(profile: StudentProfile) {
         if (profile.studentIdCode.isBlank()) return
         val entity = StudentIdEntity(
@@ -310,7 +405,7 @@ class AttendanceRepository(private val dao: AttendanceDao) {
             )
         }
         return AttendanceBackupPayload(
-            schemaVersion = 4,
+            schemaVersion = 5,
             exportedAt = System.currentTimeMillis(),
             deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
             institutionName = profile?.institutionName.orEmpty(),
@@ -389,7 +484,19 @@ class AttendanceRepository(private val dao: AttendanceDao) {
                     createdAt = it.createdAt
                 )
             },
-            profileSnapshot = snapshot
+            profileSnapshot = snapshot,
+            notes = dao.getAllNotesIncludingDeleted().map {
+                DriveStudyNoteDto(
+                    id = it.id,
+                    title = it.title,
+                    body = it.body,
+                    category = it.category,
+                    subjectName = it.subjectName,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt,
+                    isDeleted = it.isDeleted
+                )
+            }
         )
     }
 
@@ -497,13 +604,33 @@ class AttendanceRepository(private val dao: AttendanceDao) {
 
         val idsMerged = mergeRemoteIdDtos(remote.issuedIds, markAsSynced = markMergedAsSynced)
 
+        val localNotes = dao.getAllNotesIncludingDeleted().associateBy { it.id }
+        val notesToUpsert = remote.notes.filter { dto ->
+            val local = localNotes[dto.id]
+            local == null || dto.updatedAt > local.updatedAt
+        }.map { dto ->
+            StudyNoteEntity(
+                id = dto.id,
+                title = dto.title,
+                body = dto.body,
+                category = dto.category,
+                subjectName = dto.subjectName,
+                createdAt = dto.createdAt,
+                updatedAt = dto.updatedAt,
+                isDeleted = dto.isDeleted,
+                syncState = syncState
+            )
+        }
+        if (notesToUpsert.isNotEmpty()) dao.upsertNotes(notesToUpsert)
+
         return MergeResult(
             subjectsMerged = subjectsToUpsert.size,
             dayLogsMerged = daysToUpsert.size,
             subjectLogsMerged = subjectLogsToUpsert.size,
             eventsMerged = eventsToUpsert.size,
             tasksMerged = tasksToUpsert.size,
-            idsMerged = idsMerged
+            idsMerged = idsMerged,
+            notesMerged = notesToUpsert.size
         )
     }
 
@@ -514,6 +641,7 @@ class AttendanceRepository(private val dao: AttendanceDao) {
         dao.updateAllEventsSyncState(SyncState.SYNCED.code)
         dao.updateAllTasksSyncState(SyncState.SYNCED.code)
         dao.updateAllStudentIdsSyncState(SyncState.SYNCED.code)
+        dao.updateAllNotesSyncState(SyncState.SYNCED.code)
     }
 
     suspend fun markPendingAsFailed() {

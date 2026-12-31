@@ -94,6 +94,16 @@ object DateUtils {
         return (count - 1 downTo 0).map { offsetDays(today, -it) }
     }
 
+    /**
+     * Always returns the 7 ISO dates of the current week ordered Monday -> Sunday.
+     */
+    fun currentWeekDatesMonToSun(): List<String> {
+        val today = todayIso()
+        val mondayOffset = -weekdayIndexMonBased(today)
+        val monday = offsetDays(today, mondayOffset)
+        return (0..6).map { offsetDays(monday, it) }
+    }
+
     fun daysFromToday(isoDate: String): Int {
         val todayMs = toEpochMillis(todayIso())
         val targetMs = toEpochMillis(isoDate)

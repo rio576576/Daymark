@@ -12,6 +12,7 @@ import com.example.data.location.CampusLocationTracker
 import com.example.data.local.CalendarEventEntity
 import com.example.data.local.DayAttendanceEntity
 import com.example.data.local.StudentIdEntity
+import com.example.data.local.StudyNoteWithAttachments
 import com.example.data.local.SubjectAttendanceEntity
 import com.example.data.local.SubjectEntity
 import com.example.data.local.SyncLogEntity
@@ -20,6 +21,7 @@ import com.example.data.model.BunkAdvice
 import com.example.data.model.DayAttendanceStatus
 import com.example.data.model.EventCategory
 import com.example.data.model.NetworkStatus
+import com.example.data.model.NoteCategory
 import com.example.data.model.StudentProfile
 import com.example.data.model.SubjectAttendanceStatus
 import com.example.data.model.SubjectSummary
@@ -33,12 +35,14 @@ import com.example.data.preferences.SyncPreferencesRepository
 import com.example.data.preferences.SyncSettings
 import com.example.data.reminder.DailyReminderScheduler
 import com.example.data.repository.AttendanceRepository
+import com.example.data.repository.PendingAttachmentInput
 import com.example.data.sync.DriveAuthOutcome
 import com.example.data.sync.DriveSyncOutcome
 import com.example.data.sync.GoogleDriveSyncManager
 import com.example.data.sync.NetworkMonitor
 import com.example.util.DateUtils
 import com.example.util.ExportHelper
+import com.example.util.PersistedPdfInfo
 import com.example.util.PhotoStorageHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -76,6 +80,7 @@ data class AttendanceUiState(
     val events: List<CalendarEventEntity> = emptyList(),
     val upcomingEvents: List<CalendarEventEntity> = emptyList(),
     val tasks: List<TaskEntity> = emptyList(),
+    val notes: List<StudyNoteWithAttachments> = emptyList(),
     val issuedStudentIds: List<StudentIdEntity> = emptyList(),
     val openTasksCount: Int = 0,
     val completedTasksCount: Int = 0,
@@ -86,6 +91,7 @@ data class AttendanceUiState(
     val holidayDays: Int = 0,
     val currentStreak: Int = 0,
     val last7Days: List<Pair<String, DayAttendanceStatus?>> = emptyList(),
+    val weekDaysMonToSun: List<Pair<String, DayAttendanceStatus?>> = emptyList(),
     val shouldShowMorningPopup: Boolean = false,
     val syncLogs: List<SyncLogEntity> = emptyList(),
     val pendingCount: Int = 0,
@@ -131,11 +137,12 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
         repository.activeEvents,
         combine(
             repository.activeTasks,
+            repository.activeNotes,
             repository.issuedStudentIds,
             repository.syncLogs
-        ) { tasks, ids, logs -> Triple(tasks, ids, logs) }
-    ) { subjects, dayLogs, subjectLogs, events, (tasks, ids, logs) ->
-        RoomBundle(subjects, dayLogs, subjectLogs, events, tasks, ids, logs)
+        ) { tasks, notes, ids, logs -> ExtrasBundle(tasks, notes, ids, logs) }
+    ) { subjects, dayLogs, subjectLogs, events, extras ->
+        RoomBundle(subjects, dayLogs, subjectLogs, events, extras.tasks, extras.notes, extras.issuedIds, extras.syncLogs)
     }
 
     private val metaFlow = combine(
@@ -205,6 +212,9 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
         val last7 = DateUtils.lastNDates(7).map { iso ->
             iso to dayMap[iso]?.let { DayAttendanceStatus.fromCode(it.status) }
         }
+        val weekMonToSun = DateUtils.currentWeekDatesMonToSun().map { iso ->
+            iso to dayMap[iso]?.let { DayAttendanceStatus.fromCode(it.status) }
+        }
 
         val streak = computeStreak(dayMap, today)
         val upcoming = data.events
@@ -237,6 +247,7 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
             events = data.events,
             upcomingEvents = upcoming,
             tasks = data.tasks,
+            notes = data.notes,
             issuedStudentIds = data.issuedIds,
             openTasksCount = data.tasks.count { !it.isCompleted },
             completedTasksCount = data.tasks.count { it.isCompleted },
@@ -247,6 +258,7 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
             holidayDays = holidayDays,
             currentStreak = streak,
             last7Days = last7,
+            weekDaysMonToSun = weekMonToSun,
             shouldShowMorningPopup = ctrl.forcePopup || autoTriggerPopup,
             syncLogs = data.syncLogs,
             pendingCount = meta.pendingCount,
@@ -738,6 +750,55 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
     suspend fun persistPickedPhoto(uri: Uri): String? =
         PhotoStorageHelper.persistImageUri(getApplication(), uri)
 
+    suspend fun persistPickedPhotos(uris: List<Uri>): List<String> =
+        uris.mapNotNull { PhotoStorageHelper.persistImageUri(getApplication(), it) }
+
+    suspend fun persistPickedPdf(uri: Uri): Result<PersistedPdfInfo> =
+        PhotoStorageHelper.persistPdfUri(getApplication(), uri)
+
+    // Study Notes CRUD (textbooks & assignments with photos + PDFs)
+    fun saveNote(
+        existingId: String? = null,
+        title: String,
+        body: String,
+        category: NoteCategory,
+        subjectName: String,
+        attachments: List<PendingAttachmentInput>
+    ) {
+        if (title.isBlank() && attachments.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveNote(
+                existingId = existingId,
+                title = title,
+                body = body,
+                category = category,
+                subjectName = subjectName,
+                attachments = attachments
+            )
+            _effects.emit(UiEffect.ShowMessage(if (existingId == null) "${category.label} note saved" else "Note updated"))
+        }
+    }
+
+    fun deleteNoteAttachment(attachmentId: String) {
+        viewModelScope.launch {
+            repository.deleteNoteAttachment(attachmentId)
+            _effects.emit(UiEffect.ShowMessage("Attachment removed"))
+        }
+    }
+
+    fun deleteNote(id: String) {
+        viewModelScope.launch {
+            repository.deleteNote(id)
+            _effects.emit(UiEffect.ShowMessage("Note deleted"))
+        }
+    }
+
+    fun showMessage(text: String) {
+        viewModelScope.launch {
+            _effects.emit(UiEffect.ShowMessage(text))
+        }
+    }
+
     // Google Drive Sync & Backup
     fun connectGoogleDrive() {
         viewModelScope.launch {
@@ -964,12 +1025,20 @@ class AttendanceViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private data class ExtrasBundle(
+        val tasks: List<TaskEntity>,
+        val notes: List<StudyNoteWithAttachments>,
+        val issuedIds: List<StudentIdEntity>,
+        val syncLogs: List<SyncLogEntity>
+    )
+
     private data class RoomBundle(
         val subjects: List<SubjectEntity>,
         val dayLogs: List<DayAttendanceEntity>,
         val subjectLogs: List<SubjectAttendanceEntity>,
         val events: List<CalendarEventEntity>,
         val tasks: List<TaskEntity>,
+        val notes: List<StudyNoteWithAttachments>,
         val issuedIds: List<StudentIdEntity>,
         val syncLogs: List<SyncLogEntity>
     )

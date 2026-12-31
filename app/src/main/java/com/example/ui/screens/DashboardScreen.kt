@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +57,7 @@ import com.example.data.model.DayAttendanceStatus
 import com.example.data.model.EventCategory
 import com.example.data.model.SubjectAttendanceStatus
 import com.example.data.model.TaskPriority
+import com.example.data.model.WeekDayLabels
 import com.example.data.model.weekdayMaskToLabel
 import com.example.ui.AttendanceUiState
 import com.example.ui.components.AttendanceRingGauge
@@ -151,6 +156,135 @@ fun DashboardScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // One-tap Today's College Check-In Card (above Overall Standing, disappears once marked)
+            item(key = "today_checkin") {
+                AnimatedVisibility(
+                    visible = todayStatus == null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = EspressoLow,
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("today_checkin_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Going to ${profile.institutionType.lowercase()} today?",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = BoneWhite
+                                    )
+                                    Text(
+                                        text = DateUtils.formatFullDate(state.todayIso),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StoneMuted
+                                    )
+                                }
+                                if (profile.reminderEnabled) {
+                                    Surface(
+                                        onClick = onPreviewPopup,
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = EspressoHigh,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Alarm,
+                                                contentDescription = "Reminder time",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = DateUtils.formatTime12h(
+                                                    profile.reminderHour,
+                                                    profile.reminderMinute
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = BoneWhite
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (profile.hasCampusLocation && profile.locationAutoCheckInEnabled) {
+                                Surface(
+                                    onClick = onOpenAccountTab,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (state.isInsideCampus) MossSageDeep else EspressoHigh,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.LocationOn,
+                                            contentDescription = null,
+                                            tint = if (state.isInsideCampus) MossSage else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = state.locationStatusText.ifBlank { "Campus auto-tracking active" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (state.isInsideCampus) MossSage else StoneMuted
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                DayAttendanceStatus.entries.forEach { st ->
+                                    Surface(
+                                        onClick = { onMarkDay(state.todayIso, st) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = EspressoHigh,
+                                        border = BorderStroke(1.dp, UmberDivider),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("dash_mark_${st.code.lowercase()}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = st.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = StoneMuted,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Hero Attendance Ring & Breakdown
             item(key = "hero_ring") {
                 Surface(
@@ -185,127 +319,6 @@ fun DashboardScreen(
                             MiniCountRow(BrickClay, "Absent", state.absentDays)
                             MiniCountRow(TerracottaGold, "Late", state.lateDays)
                             MiniCountRow(SandTaupe, "Holiday", state.holidayDays)
-                        }
-                    }
-                }
-            }
-
-            // One-tap Today's College Check-In Card
-            item(key = "today_checkin") {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = EspressoLow,
-                    border = BorderStroke(
-                        1.dp,
-                        if (todayStatus != null) dayStatusColor(todayStatus).copy(alpha = 0.45f)
-                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (todayStatus != null) {
-                                        "Today marked ${todayStatus.label}"
-                                    } else {
-                                        "Going to ${profile.institutionType.lowercase()} today?"
-                                    },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = BoneWhite
-                                )
-                                Text(
-                                    text = DateUtils.formatFullDate(state.todayIso),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = StoneMuted
-                                )
-                            }
-                            if (profile.reminderEnabled) {
-                                Surface(
-                                    onClick = onPreviewPopup,
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = EspressoHigh,
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 12.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Alarm,
-                                            contentDescription = "Reminder time",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = DateUtils.formatTime12h(profile.reminderHour, profile.reminderMinute),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = BoneWhite
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (profile.hasCampusLocation && profile.locationAutoCheckInEnabled) {
-                            Surface(
-                                onClick = onOpenAccountTab,
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (state.isInsideCampus) MossSageDeep else EspressoHigh,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.LocationOn,
-                                        contentDescription = null,
-                                        tint = if (state.isInsideCampus) MossSage else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = state.locationStatusText.ifBlank { "Campus auto-tracking active" },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (state.isInsideCampus) MossSage else StoneMuted
-                                    )
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            DayAttendanceStatus.entries.forEach { st ->
-                                val selected = todayStatus == st
-                                Surface(
-                                    onClick = { onMarkDay(state.todayIso, st) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) dayStatusContainer(st) else EspressoHigh,
-                                    border = BorderStroke(1.dp, if (selected) dayStatusColor(st) else UmberDivider),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("dash_mark_${st.code.lowercase()}")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = st.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) dayStatusColor(st) else StoneMuted,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -367,7 +380,7 @@ fun DashboardScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Last 7 Days", style = MaterialTheme.typography.titleSmall, color = BoneWhite)
+                                Text("Last 7 Days · Mon–Sun", style = MaterialTheme.typography.titleSmall, color = BoneWhite)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -389,7 +402,7 @@ fun DashboardScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                state.last7Days.forEach { (iso, status) ->
+                                state.weekDaysMonToSun.forEachIndexed { index, (iso, status) ->
                                     val dotColor = status?.let { dayStatusColor(it) } ?: EspressoHigh
                                     val isToday = iso == state.todayIso
                                     Column(
@@ -411,7 +424,7 @@ fun DashboardScreen(
                                             )
                                         }
                                         Text(
-                                            text = DateUtils.formatDayInitial(iso),
+                                            text = WeekDayLabels.getOrElse(index) { DateUtils.formatDayInitial(iso) },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isToday) MaterialTheme.colorScheme.primary else StoneSubtle,
                                             fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal
